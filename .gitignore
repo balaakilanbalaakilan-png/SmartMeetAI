@@ -5,6 +5,7 @@ __pycache__/
 *.db
 *.db-wal
 *.db-shm
+*.scheduler.lock
 .env
 backend/.env
 frontend/.env

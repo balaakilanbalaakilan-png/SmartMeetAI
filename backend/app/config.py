@@ -182,7 +182,7 @@ def load_settings(overrides: dict | None = None) -> Settings:
         "ALLOWED_ORIGINS",
         "http://localhost:5173,http://127.0.0.1:5173",
     )
-    origins = tuple(o.strip() for o in raw_origins.split(",") if o.strip())
+    origins = tuple(o.strip().rstrip("/") for o in raw_origins.split(",") if o.strip())
     data = dict(
         flask_env=os.getenv("FLASK_ENV", "development").strip(),
         secret_key=os.getenv("SECRET_KEY") or secrets.token_hex(32),

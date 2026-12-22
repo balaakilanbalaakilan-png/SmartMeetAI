@@ -592,22 +592,57 @@ def cleanup_old_records(db_path: str, retention_days: int) -> dict[str, int]:
 
 
 class BackgroundScheduler:
-    """Thread-based periodic runner for the durable SQLite reminder queue."""
+    """Thread-based periodic runner for the durable SQLite reminder queue.
+
+    Uses a non-blocking POSIX file lock beside the SQLite database so that
+    if a hosting platform launches multiple worker processes, only one process
+    executes the embedded scheduler loop (DB-level atomic claiming remains active
+    as defense-in-depth).
+    """
 
     def __init__(self, db_path: str, settings: Settings):
         self.db_path = db_path
         self.settings = settings
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._lock_file = None
+
+    def _try_acquire_leader_lock(self) -> bool:
+        if self.db_path == ":memory:":
+            return True
+        try:
+            import fcntl
+        except ImportError:
+            return True
+        lock_path = f"{self.db_path}.scheduler.lock"
+        try:
+            fh = open(lock_path, "a+")
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self._lock_file = fh
+            return True
+        except BlockingIOError:
+            logger.info("scheduler_leader_lock_held_by_another_worker path=%s", lock_path)
+            return False
+        except OSError as exc:
+            logger.warning("scheduler_lock_unavailable err=%s", type(exc).__name__)
+            return True
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
+            return
+        if not self._try_acquire_leader_lock():
             return
         self._thread = threading.Thread(target=self._loop, name="smartmeet-scheduler", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
+        if self._lock_file is not None:
+            try:
+                self._lock_file.close()
+            except OSError:
+                pass
+            self._lock_file = None
 
     def _loop(self) -> None:
         interval = max(5, self.settings.scheduler_interval_seconds)

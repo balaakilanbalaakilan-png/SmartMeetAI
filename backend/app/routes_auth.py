@@ -83,12 +83,13 @@ def login():
             }
         )
     )
+    is_prod = current_app.config["SMARTMEET_SETTINGS"].flask_env == "production"
     resp.set_cookie(
         "smartmeet_session",
         token,
         httponly=True,
-        samesite="Lax",
-        secure=(current_app.config["SMARTMEET_SETTINGS"].flask_env == "production"),
+        samesite=("None" if is_prod else "Lax"),
+        secure=is_prod,
         max_age=86400,
     )
     return resp
@@ -184,12 +185,13 @@ def register_patient():
         jsonify({"token": token, "expires_at_utc": expires_at, "user": _serialize_user(user_row)}),
         201,
     )
+    is_prod = current_app.config["SMARTMEET_SETTINGS"].flask_env == "production"
     resp.set_cookie(
         "smartmeet_session",
         token,
         httponly=True,
-        samesite="Lax",
-        secure=(current_app.config["SMARTMEET_SETTINGS"].flask_env == "production"),
+        samesite=("None" if is_prod else "Lax"),
+        secure=is_prod,
         max_age=86400,
     )
     return resp
@@ -203,8 +205,9 @@ def logout():
     if raw:
         conn.execute("DELETE FROM sessions WHERE token_hash = ?", (hash_token(raw),))
         conn.commit()
+    is_prod = current_app.config["SMARTMEET_SETTINGS"].flask_env == "production"
     resp = make_response(jsonify({"ok": True}))
-    resp.delete_cookie("smartmeet_session")
+    resp.delete_cookie("smartmeet_session", samesite=("None" if is_prod else "Lax"), secure=is_prod)
     return resp
 
 
