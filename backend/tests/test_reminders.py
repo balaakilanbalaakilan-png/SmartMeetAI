@@ -500,3 +500,83 @@ def test_14_15_webhook_signature_verification_and_status_updates(configured_app)
     assert matched[0]["channels"]["email"]["status"] == "delivered"
     assert matched[0]["channels"]["whatsapp"]["status"] == "delivered"
     assert matched[0]["channels"]["phone_call"]["status"] == "completed"
+
+
+# ---------------------------------------------------------------------------
+# 16. Admin retry, manual remind, settings validation, register & complete lifecycle
+# ---------------------------------------------------------------------------
+def test_16_admin_retry_manual_remind_settings_register_and_complete(configured_app):
+    client = configured_app.test_client()
+
+    # Patient registration + duplicate email guard (409)
+    reg_payload = {
+        "name": "Meera Test",
+        "email": "meera.test@example.org",
+        "phone": "+919876543219",
+        "password": "StrongPassword!123",
+        "email_consent": True,
+        "whatsapp_consent": True,
+        "phone_call_consent": False,
+    }
+    r1 = client.post("/api/auth/register", json=reg_payload)
+    assert r1.status_code == 201, r1.get_json()
+    pat_tok = r1.get_json()["token"]
+    r2 = client.post("/api/auth/register", json=reg_payload)
+    assert r2.status_code == 409
+
+    # Book appointment
+    d = _future_date_str(4)
+    appt = _book_appointment(client, pat_tok, date_str=d, time_str="15:00", idem_key="idem-reg-16")["appointment"]
+    email_job = next(r for r in appt["reminders"] if r["channel"] == "email")
+
+    # Admin retry & manual remind (regression test for SQLite nested-transaction 500 bug!)
+    admin_tok = _login(client, "admin@meridianhealth.org", "ChangeMeAdmin!2026", "admin")
+    side_effect, calls = _route_mock_post(email_resp=_make_response(200, {"id": "re_manual_16"}))
+    with patch("requests.post", side_effect=side_effect):
+        retry_res = client.post(
+            f"/api/admin/reminders/{email_job['id']}/retry",
+            headers={"Authorization": f"Bearer {admin_tok}"},
+        )
+        assert retry_res.status_code == 200, retry_res.get_json()
+        assert retry_res.get_json()["result"]["status"] == "accepted"
+
+        # Manual remind on a channel with no prior job or existing job must return 200, never 500
+        remind_res = client.post(
+            f"/api/admin/appointments/{appt['id']}/remind",
+            headers={"Authorization": f"Bearer {admin_tok}"},
+            json={"channel": "phone_call"},
+        )
+        assert remind_res.status_code == 200, remind_res.get_json()
+        # Patient did NOT consent to phone calls -> must skip!
+        assert remind_res.get_json()["result"]["status"] == "skipped"
+
+    assert len(calls["email"]) == 1
+    assert len(calls["voice"]) == 0
+
+    # Admin reminders response includes counts.all
+    rem_list = client.get("/api/admin/reminders?filter=pending", headers={"Authorization": f"Bearer {admin_tok}"})
+    assert rem_list.status_code == 200
+    assert rem_list.get_json()["counts"]["all"] >= 1
+
+    # Invalid integer setting returns HTTP 400 instead of 500
+    bad_set = client.put(
+        "/api/admin/settings",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={
+            "timezone": "Asia/Kolkata",
+            "email_reminder_time": "08:00",
+            "whatsapp_reminder_time": "08:05",
+            "call_reminder_time": "08:10",
+            "min_lead_minutes": "not-a-number",
+        },
+    )
+    assert bad_set.status_code == 400
+
+    # Doctor marks visit completed -> remaining pending jobs cancelled
+    doc_tok = _login(client, "cardiology@meridianhealth.org", "ChangeMeDoctor!2026", "doctor")
+    comp = client.post(
+        f"/api/appointments/{appt['id']}/complete",
+        headers={"Authorization": f"Bearer {doc_tok}"},
+    )
+    assert comp.status_code == 200
+    assert comp.get_json()["appointment"]["status"] == "completed"

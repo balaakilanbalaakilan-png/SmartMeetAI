@@ -151,11 +151,13 @@ Change all passwords or set `SEED_DEMO_DATA=false` before exposing any server pu
    # Or single tick + daily retention cleanup
    python -m app.worker --once --cleanup
    ```
-3. **Frontend static build:**
-   ```bash
-   cd frontend
-   VITE_API_BASE_URL=https://api.your-domain.com npm run build
-   ```
-   Deploy `frontend/dist/` to Firebase Hosting, Vercel, Netlify, Cloudflare Pages, or Nginx over HTTPS.
-4. Set `ALLOWED_ORIGINS`, `PUBLIC_APP_URL`, `PUBLIC_API_URL`, and a strong 64-character random `SECRET_KEY`.
-5. For multi-instance horizontal scaling beyond single-node SQLite, swap `open_connection()` to PostgreSQL / Cloud SQL or trigger `worker.py --once` via Cloud Scheduler + Cloud Tasks.
+3. **Frontend deployment (Vercel):**
+   - Root [vercel.json](vercel.json) builds `frontend/` via `npm --prefix frontend ci && npm --prefix frontend run build`, outputs `frontend/dist`, and configures SPA rewrites (excluding `/api/`).
+   - If you prefer setting Vercel **Root Directory** to `frontend`, [frontend/vercel.json](frontend/vercel.json) handles Vite + SPA rewrites automatically.
+   - Set **`VITE_API_BASE_URL`** in Vercel Environment Variables to your deployed HTTPS backend origin (e.g., `https://smartmeet-ai-api.onrender.com`) and redeploy.
+4. **Backend hosting options:**
+   - **Render (1-click Blueprint):** use [render.yaml](render.yaml) (includes persistent SQLite disk at `/data/smartmeet.db` and `ALLOWED_ORIGINS=https://smartmeetai-eight.vercel.app`).
+   - **Docker / Cloud Run / Railway:** build [backend/Dockerfile](backend/Dockerfile) or use [backend/Procfile](backend/Procfile) (`gunicorn -w 1 --threads 4 -b 0.0.0.0:$PORT wsgi:app`).
+   - `ProxyFix` is enabled in `app/main.py` so Twilio webhook signatures verify against the public HTTPS URL behind reverse proxies.
+5. Set `ALLOWED_ORIGINS`, `PUBLIC_APP_URL`, `PUBLIC_API_URL`, and a strong 64-character random `SECRET_KEY`.
+6. For multi-instance horizontal scaling beyond single-node SQLite, swap `open_connection()` to PostgreSQL / Cloud SQL or trigger `worker.py --once` via Cloud Scheduler + Cloud Tasks.

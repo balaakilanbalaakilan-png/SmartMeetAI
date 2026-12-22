@@ -82,7 +82,9 @@ export function AdminPortal() {
   }, []);
 
   useEffect(() => {
-    loadReminders(filter).catch(() => {});
+    loadReminders(filter).catch((err) => {
+      setFeedback({ type: 'error', text: err instanceof Error ? err.message : 'Failed to load reminders.' });
+    });
   }, [filter]);
 
   const runSchedulerTick = async () => {
@@ -266,7 +268,7 @@ export function AdminPortal() {
         <>
           <div className="stats-grid">
             {[
-              { id: 'all', label: 'All Appointments', value: data?.appointments.length && filter === 'all' ? data.appointments.length : undefined },
+              { id: 'all', label: 'All Appointments', value: data?.counts.all ?? 0 },
               { id: 'today', label: "Today's", value: data?.counts.today ?? 0 },
               { id: 'upcoming', label: 'Upcoming', value: data?.counts.upcoming ?? 0 },
               { id: 'delivered', label: 'Delivered / Sent', value: data?.counts.delivered ?? 0 },

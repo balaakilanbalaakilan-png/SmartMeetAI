@@ -128,13 +128,19 @@ def register_patient():
 
     now_iso = datetime.now(timezone.utc).isoformat()
     uid = f"usr_pat_{secrets.token_hex(6)}"
-    conn.execute(
-        """
-        INSERT INTO users (id, hospital_id, role, name, email, phone, whatsapp_number, password_hash, created_at_utc)
-        VALUES (?, 'hosp_meridian', 'patient', ?, ?, ?, ?, ?, ?)
-        """,
-        (uid, name, email, phone, whatsapp_number, hash_password(password), now_iso),
-    )
+    try:
+        conn.execute(
+            """
+            INSERT INTO users (id, hospital_id, role, name, email, phone, whatsapp_number, password_hash, created_at_utc)
+            VALUES (?, 'hosp_meridian', 'patient', ?, ?, ?, ?, ?, ?)
+            """,
+            (uid, name, email, phone, whatsapp_number, hash_password(password), now_iso),
+        )
+    except Exception as exc:
+        if "UNIQUE constraint" in str(exc):
+            conn.rollback()
+            return jsonify({"error": "An account with this email already exists."}), 409
+        raise
     conn.execute(
         """
         INSERT INTO patient_preferences (

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import logging
+import os
+
 from flask import Flask, g, jsonify
 from flask_cors import CORS
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .config import Settings, load_settings
 from .db import init_db, open_connection
@@ -18,13 +21,20 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
+logger = logging.getLogger("smartmeet.app")
 
 
 def create_app(settings_override: dict | None = None) -> Flask:
     settings: Settings = load_settings(settings_override)
+    if settings.flask_env == "production" and not os.getenv("SECRET_KEY"):
+        logger.warning("SECRET_KEY env var is not set; using ephemeral key (set SECRET_KEY in production).")
+
     init_db(settings.database_path, settings)
 
     app = Flask(__name__)
+    # Respect X-Forwarded-Proto/Host/For behind Render, Railway, Cloud Run, or Nginx
+    # so Twilio webhook signature validation reconstructs the public HTTPS URL accurately.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
     app.config["SECRET_KEY"] = settings.secret_key
     app.config["SMARTMEET_SETTINGS"] = settings
 
@@ -58,6 +68,19 @@ def create_app(settings_override: dict | None = None) -> Flask:
             resp.headers["Cache-Control"] = "no-store"
         return resp
 
+    @app.errorhandler(404)
+    def handle_404(_err):
+        return jsonify({"error": "Endpoint not found."}), 404
+
+    @app.errorhandler(405)
+    def handle_405(_err):
+        return jsonify({"error": "HTTP method not allowed."}), 405
+
+    @app.errorhandler(500)
+    def handle_500(err):
+        logger.exception("unhandled_server_error err=%s", type(err).__name__)
+        return jsonify({"error": "Internal server error."}), 500
+
     @app.get("/api/health")
     def health():
         return jsonify(
@@ -87,4 +110,5 @@ def create_app(settings_override: dict | None = None) -> Flask:
 
 if __name__ == "__main__":
     application = create_app()
-    application.run(host="0.0.0.0", port=5000, debug=False)
+    port = int(os.getenv("PORT", "5000"))
+    application.run(host="0.0.0.0", port=port, debug=False)

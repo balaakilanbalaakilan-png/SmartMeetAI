@@ -40,6 +40,7 @@ def list_reminders():
 
     items = []
     counts = {
+        "all": len(rows),
         "today": 0,
         "upcoming": 0,
         "delivered": 0,
@@ -169,8 +170,8 @@ def retry_reminder(reminder_id: str):
         max_requests=settings.manual_reminder_rate_limit_per_hour,
         window_seconds=3600,
     )
+    conn.commit()
     if not allowed:
-        conn.commit()
         return jsonify({"error": "Manual reminder rate limit exceeded.", "retry_after": retry_after}), 429
 
     job = conn.execute("SELECT * FROM reminder_jobs WHERE id = ?", (reminder_id,)).fetchone()
@@ -212,8 +213,8 @@ def send_manual_reminder(appointment_id: str):
         max_requests=settings.manual_reminder_rate_limit_per_hour,
         window_seconds=3600,
     )
+    conn.commit()
     if not allowed:
-        conn.commit()
         return jsonify({"error": "Manual reminder rate limit exceeded.", "retry_after": retry_after}), 429
 
     appt = conn.execute("SELECT * FROM appointments WHERE id = ?", (appointment_id,)).fetchone()
@@ -222,6 +223,7 @@ def send_manual_reminder(appointment_id: str):
     if appt["status"] != "confirmed":
         return jsonify({"error": f"Cannot remind a {appt['status']} appointment."}), 400
 
+    conn.execute("BEGIN IMMEDIATE")
     job = conn.execute(
         """
         SELECT id FROM reminder_jobs
@@ -246,7 +248,6 @@ def send_manual_reminder(appointment_id: str):
     else:
         job_id = job["id"]
 
-    conn.execute("BEGIN IMMEDIATE")
     result = execute_reminder_job(conn, settings, job_id, force_manual=True)
     write_audit_log(
         conn,
@@ -309,11 +310,14 @@ def update_hospital_settings():
         if not is_valid_hhmm(val):
             return jsonify({"error": f"Invalid {label} (expected HH:MM)."}), 400
 
-    min_lead = max(5, min(int(data.get("min_lead_minutes", 15)), 180))
-    imm_window = max(10, min(int(data.get("immediate_window_minutes", 60)), 240))
-    max_retries = max(1, min(int(data.get("max_retry_attempts", 3)), 5))
-    max_call_retries = max(1, min(int(data.get("max_call_retry_attempts", 2)), 3))
-    retention_days = max(7, min(int(data.get("retention_days", 90)), 3650))
+    try:
+        min_lead = max(5, min(int(data.get("min_lead_minutes", 15)), 180))
+        imm_window = max(10, min(int(data.get("immediate_window_minutes", 60)), 240))
+        max_retries = max(1, min(int(data.get("max_retry_attempts", 3)), 5))
+        max_call_retries = max(1, min(int(data.get("max_call_retry_attempts", 2)), 3))
+        retention_days = max(7, min(int(data.get("retention_days", 90)), 3650))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Lead time, window, retry, and retention fields must be valid integers."}), 400
 
     now_iso = datetime.now(timezone.utc).isoformat()
     conn.execute(

@@ -1,0 +1,57 @@
+services:
+  - type: web
+    name: smartmeet-ai-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn -w 1 --threads 4 -b 0.0.0.0:$PORT wsgi:app
+    healthCheckPath: /api/health
+    envVars:
+      - key: FLASK_ENV
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_PATH
+        value: /data/smartmeet.db
+      - key: ALLOWED_ORIGINS
+        value: https://smartmeetai-eight.vercel.app
+      - key: PUBLIC_APP_URL
+        value: https://smartmeetai-eight.vercel.app
+      - key: PUBLIC_API_URL
+        sync: false
+      - key: VERIFY_WEBHOOK_SIGNATURES
+        value: "true"
+      - key: SCHEDULER_ENABLED
+        value: "true"
+      - key: SEED_DEMO_DATA
+        value: "false"
+      - key: EMAIL_PROVIDER
+        value: resend
+      - key: EMAIL_FROM
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_WEBHOOK_SECRET
+        sync: false
+      - key: WHATSAPP_PROVIDER
+        value: meta
+      - key: WHATSAPP_META_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_META_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_META_APP_SECRET
+        sync: false
+      - key: WHATSAPP_META_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_TEMPLATE_NAME
+        value: appointment_reminder_day_of
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_FROM_NUMBER
+        sync: false
+    disk:
+      name: smartmeet-sqlite
+      mountPath: /data
+      sizeGB: 1

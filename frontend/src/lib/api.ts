@@ -39,16 +39,45 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers,
-    credentials: 'include',
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new ApiError(data.error || `Request failed (${res.status})`, res.status);
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers,
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(
+      API_BASE
+        ? `Unable to reach the backend API at ${API_BASE}. Check that the server is running and CORS allows this origin.`
+        : 'Backend API is unreachable. Set VITE_API_BASE_URL to your deployed Flask API URL or start the local backend.',
+      0
+    );
   }
+
+  const contentType = res.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
+  const data = isJson ? await res.json().catch(() => ({})) : null;
+
+  if (!res.ok) {
+    if (!isJson && !API_BASE && (res.status === 404 || res.status === 405)) {
+      throw new ApiError(
+        'Backend API is not connected to this deployment. Set VITE_API_BASE_URL in Vercel Environment Variables to your hosted Flask backend URL and redeploy.',
+        res.status
+      );
+    }
+    throw new ApiError(data?.error || `Request failed (${res.status})`, res.status);
+  }
+
+  if (!isJson) {
+    throw new ApiError(
+      API_BASE
+        ? `Unexpected non-JSON response from ${API_BASE}${path}.`
+        : 'Backend API is not connected to this deployment (received HTML instead of JSON). Configure VITE_API_BASE_URL and redeploy.',
+      res.status
+    );
+  }
+
   return data as T;
 }
 

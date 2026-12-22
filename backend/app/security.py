@@ -284,6 +284,7 @@ def load_authenticated_user(conn) -> dict | None:
     expires_at = datetime.fromisoformat(row["expires_at_utc"])
     if expires_at <= datetime.now(timezone.utc):
         conn.execute("DELETE FROM sessions WHERE token_hash = ?", (hash_token(raw),))
+        conn.commit()
         return None
     user = dict(row)
     user.pop("expires_at_utc", None)
