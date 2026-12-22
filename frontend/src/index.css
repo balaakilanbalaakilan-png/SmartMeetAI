@@ -597,7 +597,7 @@ button, input, select, textarea {
 
 /* Auth Card */
 .auth-wrapper {
-  min-height: calc(100vh - 70px);
+  min-height: 100vh;
   display: grid;
   grid-template-columns: 0.9fr 1.1fr;
 }
