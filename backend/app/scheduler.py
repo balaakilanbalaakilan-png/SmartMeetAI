@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import secrets
 import sqlite3
 import threading
@@ -594,10 +595,12 @@ def cleanup_old_records(db_path: str, retention_days: int) -> dict[str, int]:
 class BackgroundScheduler:
     """Thread-based periodic runner for the durable SQLite reminder queue.
 
-    Uses a non-blocking POSIX file lock beside the SQLite database so that
-    if a hosting platform launches multiple worker processes, only one process
-    executes the embedded scheduler loop (DB-level atomic claiming remains active
-    as defense-in-depth).
+    Fork-safe design:
+    - Uses `os.register_at_fork(after_in_child=...)` so child processes forked by
+      Gunicorn (including `--preload`) never inherit a dead thread, stale lock handle,
+      or locked C-level mutexes inside `sqlite3`.
+    - Uses a non-blocking POSIX file lock beside the SQLite database so only one
+      worker process executes the embedded scheduler loop.
     """
 
     def __init__(self, db_path: str, settings: Settings):
@@ -605,7 +608,28 @@ class BackgroundScheduler:
         self.settings = settings
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._start_lock = threading.Lock()
         self._lock_file = None
+        self._creator_pid = os.getpid()
+        self._checked_leader = False
+        if hasattr(os, "register_at_fork"):
+            try:
+                os.register_at_fork(after_in_child=self._reset_after_fork)
+            except Exception:
+                pass
+
+    def _reset_after_fork(self) -> None:
+        self._stop = threading.Event()
+        self._thread = None
+        self._start_lock = threading.Lock()
+        if self._lock_file is not None:
+            try:
+                self._lock_file.close()
+            except OSError:
+                pass
+            self._lock_file = None
+        self._creator_pid = os.getpid()
+        self._checked_leader = False
 
     def _try_acquire_leader_lock(self) -> bool:
         if self.db_path == ":memory:":
@@ -621,19 +645,33 @@ class BackgroundScheduler:
             self._lock_file = fh
             return True
         except BlockingIOError:
-            logger.info("scheduler_leader_lock_held_by_another_worker path=%s", lock_path)
+            logger.info("scheduler_leader_lock_held_by_another_worker pid=%d path=%s", os.getpid(), lock_path)
             return False
         except OSError as exc:
             logger.warning("scheduler_lock_unavailable err=%s", type(exc).__name__)
             return True
 
-    def start(self) -> None:
+    def ensure_started(self) -> None:
+        """Idempotently start the scheduler thread inside the live worker process."""
         if self._thread and self._thread.is_alive():
             return
-        if not self._try_acquire_leader_lock():
+        if self._checked_leader and self._creator_pid == os.getpid():
             return
-        self._thread = threading.Thread(target=self._loop, name="smartmeet-scheduler", daemon=True)
-        self._thread.start()
+        with self._start_lock:
+            if self._thread and self._thread.is_alive():
+                return
+            if self._checked_leader and self._creator_pid == os.getpid():
+                return
+            self._creator_pid = os.getpid()
+            self._checked_leader = True
+            if not self._try_acquire_leader_lock():
+                return
+            self._thread = threading.Thread(target=self._loop, name="smartmeet-scheduler", daemon=True)
+            self._thread.start()
+            logger.info("scheduler_started pid=%d interval=%ds", os.getpid(), max(5, self.settings.scheduler_interval_seconds))
+
+    def start(self) -> None:
+        self.ensure_started()
 
     def stop(self) -> None:
         self._stop.set()
@@ -643,6 +681,7 @@ class BackgroundScheduler:
             except OSError:
                 pass
             self._lock_file = None
+        self._checked_leader = False
 
     def _loop(self) -> None:
         interval = max(5, self.settings.scheduler_interval_seconds)

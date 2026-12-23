@@ -4,7 +4,7 @@ services:
     runtime: python
     rootDir: backend
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn -w 1 --threads 4 -b 0.0.0.0:$PORT wsgi:app
+    startCommand: gunicorn -c gunicorn.conf.py wsgi:app
     healthCheckPath: /api/health
     envVars:
       - key: FLASK_ENV
@@ -14,9 +14,9 @@ services:
       - key: DATABASE_PATH
         value: /data/smartmeet.db
       - key: ALLOWED_ORIGINS
-        value: https://smartmetai.vercel.app,https://smartmeetai-eight.vercel.app
+        value: https://smartmeetai-frontend.vercel.app,https://smartmetai.vercel.app,https://smartmeetai-eight.vercel.app
       - key: PUBLIC_APP_URL
-        value: https://smartmetai.vercel.app
+        value: https://smartmeetai-frontend.vercel.app
       - key: PUBLIC_API_URL
         sync: false
       - key: VERIFY_WEBHOOK_SIGNATURES
