@@ -1,4 +1,10 @@
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const PRODUCTION_API_BASE = 'https://smartmeetai-st1i.onrender.com';
+const envApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '');
+
+// Always use VITE_API_BASE_URL when configured; in production builds never fall back
+// to the Vercel frontend origin (use the deployed Render Flask API URL instead).
+export const API_BASE = envApiBase || (import.meta.env.PROD ? PRODUCTION_API_BASE : '');
+
 const TOKEN_KEY = 'smartmeet_token';
 
 export function getStoredToken(): string | null {
@@ -50,7 +56,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     throw new ApiError(
       API_BASE
         ? `Unable to reach the backend API at ${API_BASE}. Check that the server is running and CORS allows this origin.`
-        : 'Backend API is unreachable. Set VITE_API_BASE_URL to your deployed Flask API URL or start the local backend.',
+        : 'Backend API is unreachable. Start the local Flask backend or set VITE_API_BASE_URL.',
       0
     );
   }
@@ -62,7 +68,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   if (!res.ok) {
     if (!isJson && !API_BASE && (res.status === 404 || res.status === 405)) {
       throw new ApiError(
-        'Backend API is not connected to this deployment. Set VITE_API_BASE_URL in Vercel Environment Variables to your hosted Flask backend URL and redeploy.',
+        'Backend API is not connected. Set VITE_API_BASE_URL to your hosted Flask backend URL and rebuild.',
         res.status
       );
     }
@@ -73,7 +79,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     throw new ApiError(
       API_BASE
         ? `Unexpected non-JSON response from ${API_BASE}${path}.`
-        : 'Backend API is not connected to this deployment (received HTML instead of JSON). Configure VITE_API_BASE_URL and redeploy.',
+        : 'Unexpected HTML response from API endpoint. Verify VITE_API_BASE_URL points to the Flask backend.',
       res.status
     );
   }
