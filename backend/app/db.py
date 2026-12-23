@@ -237,16 +237,13 @@ def _ensure_default_hospital(conn: sqlite3.Connection, settings: Settings) -> No
 
 
 def _seed_demo_records(conn: sqlite3.Connection, settings: Settings) -> None:
-    if conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"] > 0:
-        return
-
     now_utc = datetime.now(timezone.utc)
     now_iso = now_utc.isoformat()
 
-    # Admin
+    # Admin (idempotent: does not overwrite existing accounts)
     conn.execute(
         """
-        INSERT INTO users (id, hospital_id, role, name, email, phone, password_hash, created_at_utc)
+        INSERT OR IGNORE INTO users (id, hospital_id, role, name, email, phone, password_hash, created_at_utc)
         VALUES (?, 'hosp_meridian', 'admin', ?, ?, ?, ?, ?)
         """,
         (
@@ -272,7 +269,7 @@ def _seed_demo_records(conn: sqlite3.Connection, settings: Settings) -> None:
     for did, dname, demail, dphone, dept in doctors:
         conn.execute(
             """
-            INSERT INTO users (id, hospital_id, role, name, email, phone, department, password_hash, created_at_utc)
+            INSERT OR IGNORE INTO users (id, hospital_id, role, name, email, phone, department, password_hash, created_at_utc)
             VALUES (?, 'hosp_meridian', 'doctor', ?, ?, ?, ?, ?, ?)
             """,
             (did, dname, demail, dphone, dept, doc_hash, now_iso),
@@ -286,35 +283,39 @@ def _seed_demo_records(conn: sqlite3.Connection, settings: Settings) -> None:
     ]
     pat_hash = hash_password(settings.demo_patient_password)
     for pid, pname, pemail, pphone, pwa, em_en, wa_en, call_en in patients:
-        conn.execute(
+        cur = conn.execute(
             """
-            INSERT INTO users (id, hospital_id, role, name, email, phone, whatsapp_number, password_hash, created_at_utc)
+            INSERT OR IGNORE INTO users (id, hospital_id, role, name, email, phone, whatsapp_number, password_hash, created_at_utc)
             VALUES (?, 'hosp_meridian', 'patient', ?, ?, ?, ?, ?, ?)
             """,
             (pid, pname, pemail, pphone, pwa, pat_hash, now_iso),
         )
-        conn.execute(
-            """
-            INSERT INTO patient_preferences (
-                patient_id, email_enabled, whatsapp_enabled, phone_call_enabled,
-                email_consent_at_utc, whatsapp_consent_at_utc, phone_call_consent_at_utc,
-                whatsapp_number, opt_out_source, updated_at_utc
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'registration', ?)
-            """,
-            (
-                pid,
-                em_en,
-                wa_en,
-                call_en,
-                now_iso if em_en else None,
-                now_iso if wa_en else None,
-                now_iso if call_en else None,
-                pwa,
-                now_iso,
-            ),
-        )
+        if cur.rowcount == 1:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO patient_preferences (
+                    patient_id, email_enabled, whatsapp_enabled, phone_call_enabled,
+                    email_consent_at_utc, whatsapp_consent_at_utc, phone_call_consent_at_utc,
+                    whatsapp_number, opt_out_source, updated_at_utc
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'registration', ?)
+                """,
+                (
+                    pid,
+                    em_en,
+                    wa_en,
+                    call_en,
+                    now_iso if em_en else None,
+                    now_iso if wa_en else None,
+                    now_iso if call_en else None,
+                    pwa,
+                    now_iso,
+                ),
+            )
 
-    # Seed realistic upcoming appointments in hospital timezone
+    # Seed realistic upcoming appointments only if demo appointments don't already exist
+    if conn.execute("SELECT COUNT(*) AS c FROM appointments WHERE id LIKE 'apt_demo_%'").fetchone()["c"] > 0:
+        return
+
     tz = get_zoneinfo(settings.default_timezone)
     local_today = now_utc.astimezone(tz).date()
     sample_appts = [
@@ -327,9 +328,9 @@ def _seed_demo_records(conn: sqlite3.Connection, settings: Settings) -> None:
     for aid, ref, pat, doc, d_obj, appt_time, status, notes in sample_appts:
         appt_date = d_obj.isoformat()
         appt_utc = appointment_local_to_utc(appt_date, appt_time, settings.default_timezone)
-        conn.execute(
+        cur = conn.execute(
             """
-            INSERT INTO appointments (
+            INSERT OR IGNORE INTO appointments (
                 id, booking_ref, idempotency_key, hospital_id, patient_id, doctor_id,
                 patient_name, verified_phone, verified_email, whatsapp_number,
                 doctor_name, department, hospital_name, hospital_address,
@@ -344,6 +345,8 @@ def _seed_demo_records(conn: sqlite3.Connection, settings: Settings) -> None:
                 status, notes, now_iso, now_iso,
             ),
         )
+        if cur.rowcount != 1:
+            continue
 
         planned = compute_appointment_day_schedule(
             appt_date=appt_date,
@@ -367,7 +370,7 @@ def _seed_demo_records(conn: sqlite3.Connection, settings: Settings) -> None:
             jid = f"rem_{aid}_{p.channel}_v1"
             conn.execute(
                 """
-                INSERT INTO reminder_jobs (
+                INSERT OR IGNORE INTO reminder_jobs (
                     id, appointment_id, schedule_version, channel,
                     scheduled_at_utc, scheduled_local_display, status,
                     attempts, max_attempts, idempotency_key,
